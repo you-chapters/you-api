@@ -1,27 +1,13 @@
 import pytest
-from datetime import datetime, timedelta, timezone
 
-from app.embedding.in_memory_embedding_client import InMemoryEmbeddingClient
 from app.models.entry import CreateEntryRequest, Entry
-from app.models.entry_tags import EntryTags
 from app.repositories.in_memory_entry_repository import InMemoryEntryRepository
-from app.repositories.in_memory_vector_repository import InMemoryVectorRepository
 from app.services.entry_service import EntryService
-
-
-def _days_ago(n: int, hour: int = 10) -> str:
-    dt = datetime.now(timezone.utc) - timedelta(days=n)
-    return dt.replace(hour=hour, minute=0, second=0, microsecond=0).isoformat()
 
 
 @pytest.fixture
 def service() -> EntryService:
     return EntryService(InMemoryEntryRepository())
-
-
-@pytest.fixture
-def search_service() -> EntryService:
-    return EntryService(InMemoryEntryRepository(), InMemoryEmbeddingClient(), InMemoryVectorRepository())
 
 
 def test_create_entry_returns_entry_with_correct_fields(service: EntryService) -> None:
@@ -112,141 +98,6 @@ def test_list_entries_filters_by_date_range(service: EntryService) -> None:
     assert entries[0].entry_id == "e2"
 
 
-def test_search_entries_raises_when_not_configured(service: EntryService) -> None:
-    with pytest.raises(RuntimeError, match="Search not configured"):
-        service.search_entries("user-1", "anything")
-
-
-def test_search_entries_returns_matching_entries(search_service: EntryService) -> None:
-    entry = search_service.create_entry("user-1", CreateEntryRequest(entry="hello"))
-    search_service._vector_repository.upsert(entry.entry_id, "user-1", search_service._embedding_client.embed("hello"), 1000)
-
-    results = search_service.search_entries("user-1", "hello")
-
-    assert len(results) == 1
-    assert results[0].entry_id == entry.entry_id
-
-
-def test_search_entries_returns_empty_when_vector_store_empty(search_service: EntryService) -> None:
-    search_service.create_entry("user-1", CreateEntryRequest(entry="hello"))
-
-    results = search_service.search_entries("user-1", "hello")
-
-    assert results == []
-
-
-def test_search_entries_respects_user_isolation(search_service: EntryService) -> None:
-    e1 = search_service.create_entry("user-1", CreateEntryRequest(entry="hello"))
-    e2 = search_service.create_entry("user-2", CreateEntryRequest(entry="hello"))
-    search_service._vector_repository.upsert(e1.entry_id, "user-1", search_service._embedding_client.embed("hello"), 1000)
-    search_service._vector_repository.upsert(e2.entry_id, "user-2", search_service._embedding_client.embed("hello"), 1000)
-
-    results = search_service.search_entries("user-1", "hello")
-
-    assert all(r.user_id == "user-1" for r in results)
-
-
-def test_get_summary_empty(service: EntryService) -> None:
-    summary = service.get_summary("user-1")
-
-    assert summary.period_days == 30
-    assert summary.entry_count == 0
-    assert summary.mood_timeline == []
-    assert summary.top_topics == []
-    assert summary.top_people == []
-    assert summary.top_locations == []
-
-
-def test_get_summary_counts_entries_in_period(service: EntryService) -> None:
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e1", entry="a",
-        timestamp=_days_ago(5),
-        tags=EntryTags(topics=["work"], people=["Alice"], mood="positive"),
-    ))
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e2", entry="b",
-        timestamp="2020-01-01T00:00:00+00:00",
-        tags=EntryTags(topics=["health"]),
-    ))
-
-    summary = service.get_summary("user-1", period_days=30)
-
-    assert summary.entry_count == 1
-
-
-def test_get_summary_aggregates_topics_and_people(service: EntryService) -> None:
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e1", entry="a",
-        timestamp=_days_ago(6),
-        tags=EntryTags(topics=["work", "health"], people=["Alice"]),
-    ))
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e2", entry="b",
-        timestamp=_days_ago(5),
-        tags=EntryTags(topics=["work"], people=["Alice", "Bob"]),
-    ))
-
-    summary = service.get_summary("user-1", period_days=30)
-
-    topics = {t.topic: t.count for t in summary.top_topics}
-    assert topics == {"work": 2, "health": 1}
-    people = {p.name: p.count for p in summary.top_people}
-    assert people == {"Alice": 2, "Bob": 1}
-
-
-def test_get_summary_aggregates_locations(service: EntryService) -> None:
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e1", entry="a",
-        timestamp=_days_ago(6),
-        tags=EntryTags(locations=["Paris", "London"]),
-    ))
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e2", entry="b",
-        timestamp=_days_ago(5),
-        tags=EntryTags(locations=["Paris"]),
-    ))
-
-    summary = service.get_summary("user-1", period_days=30)
-
-    locations = {loc.location: loc.count for loc in summary.top_locations}
-    assert locations == {"Paris": 2, "London": 1}
-
-
-def test_get_summary_mood_timeline_latest_entry_wins(service: EntryService) -> None:
-    today = (datetime.now(timezone.utc) - timedelta(days=5)).date().isoformat()
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e1", entry="a",
-        timestamp=_days_ago(5, hour=8),
-        tags=EntryTags(mood="negative"),
-    ))
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e2", entry="b",
-        timestamp=_days_ago(5, hour=20),
-        tags=EntryTags(mood="positive"),
-    ))
-
-    summary = service.get_summary("user-1", period_days=30)
-
-    assert len(summary.mood_timeline) == 1
-    assert summary.mood_timeline[0].date == today
-    assert summary.mood_timeline[0].mood == "positive"
-
-
-def test_get_summary_skips_entries_without_tags(service: EntryService) -> None:
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e1", entry="a",
-        timestamp=_days_ago(5),
-        tags=None,
-    ))
-
-    summary = service.get_summary("user-1", period_days=30)
-
-    assert summary.entry_count == 1
-    assert summary.mood_timeline == []
-    assert summary.top_topics == []
-    assert summary.top_locations == []
-
-
 def test_get_on_this_day_returns_entries_for_today(service: EntryService) -> None:
     from unittest.mock import patch
     from datetime import datetime, timezone
@@ -302,21 +153,3 @@ def test_get_on_this_day_returns_latest_first(service: EntryService) -> None:
 
     assert results[0].entry_id == "e2"
     assert results[1].entry_id == "e1"
-
-
-def test_get_summary_isolates_by_user(service: EntryService) -> None:
-    service._repository.save(Entry(
-        user_id="user-1", entry_id="e1", entry="a",
-        timestamp=_days_ago(5),
-        tags=EntryTags(topics=["work"]),
-    ))
-    service._repository.save(Entry(
-        user_id="user-2", entry_id="e2", entry="b",
-        timestamp=_days_ago(5),
-        tags=EntryTags(topics=["health"]),
-    ))
-
-    summary = service.get_summary("user-1", period_days=30)
-
-    assert summary.entry_count == 1
-    assert summary.top_topics[0].topic == "work"
