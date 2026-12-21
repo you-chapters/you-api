@@ -52,6 +52,25 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
+      - name: Release removed DynamoDB exports
+        run: |
+          export_name="YouApiDynamoDBStack:ExportsOutputFnGetAttAiRateLimitsTable1C68F70AArn3BDE7CD4"
+          existing_export=$(aws cloudformation list-exports \
+            --query "Exports[?Name=='${export_name}'] | [0].Name" \
+            --output text)
+
+          if [ "$existing_export" = "$export_name" ]; then
+            importing_stack=$(aws cloudformation list-imports \
+              --export-name "$export_name" \
+              --query "Imports[?@=='YouApiApiStack'] | [0]" \
+              --output text)
+
+            if [ "$importing_stack" = "YouApiApiStack" ]; then
+              cdk deploy YouApiApiStack --exclusively --require-approval never
+            fi
+          fi
+        working-directory: infra
+
       - name: Deploy
         run: cdk deploy --all --require-approval never
         working-directory: infra
