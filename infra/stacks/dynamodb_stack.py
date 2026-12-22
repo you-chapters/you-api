@@ -32,3 +32,24 @@ class DynamoDBStack(Stack):
         )
         self.entries_table.add_global_secondary_index(**timestamp_gsi)
         self.test_table.add_global_secondary_index(**timestamp_gsi)
+
+        self.narratives_table = dynamodb.Table(
+            self,
+            "NarrativesTable",
+            table_name="narratives",
+            partition_key=dynamodb.Attribute(name="user_id", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="record_id", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        self.ai_rate_limits_table = dynamodb.Table(
+            self,
+            "AiRateLimitsTable",
+            partition_key=dynamodb.Attribute(name="user_id", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="bucket", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            time_to_live_attribute="expires_at",
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
