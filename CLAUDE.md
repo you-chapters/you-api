@@ -1,16 +1,8 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 # you-api
 
 FastAPI + AWS Lambda + DynamoDB entries API.
-
-## Stack
-
-- Python 3.13, FastAPI, Mangum (Lambda adapter), boto3, Pydantic v2
-- Infrastructure: AWS CDK (Python) in `infra/`
-- Package manager: `uv`
 
 ## Commands
 
